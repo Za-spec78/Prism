@@ -11,6 +11,12 @@ type ServerConfig = {
   logLevel: string;
   /** How long (seconds) a session key survives in Redis without activity. */
   sessionTtl: number;
+  /** HMAC secret used to sign session JWTs. */
+  jwtSecret: string;
+  /** Development escape hatch that disables session JWT verification. */
+  disableSessionAuth: boolean;
+  /** Graceful shutdown deadline (ms) for draining in-flight work. */
+  gracefulShutdownTimeoutMs: number;
   ai: {
     apiKey: string;
     apiBaseUrl: string;
@@ -38,6 +44,20 @@ type ServerConfig = {
     replayLimit: number;
     defaultLimit: number;
     windowSec: number;
+  };
+  /** Replay worker tuning. */
+  replay: {
+    /** Hard timeout for a single replay run (ms). */
+    timeoutMs: number;
+  };
+  /** Report rendering (Markdown now, headless PDF follow-up stage). */
+  reportPdf: {
+    /** Optional headless renderer endpoint (Gotenberg-style HTML→PDF). */
+    rendererUrl: string;
+    /** Renderer request timeout (ms). */
+    timeoutMs: number;
+    /** TTL (seconds) for cached rendered markdown documents. */
+    cacheTtl: number;
   };
 };
 
@@ -229,7 +249,25 @@ export const config: ServerConfig = {
       Number(process.env.AI_TIMEOUT_MS) ||
       30_000,
   },
+
+  // Report rendering
+  reportPdf: {
+    rendererUrl: stringValue("REPORT_PDF_RENDERER_URL", ""),
+    timeoutMs: numberValue("REPORT_PDF_TIMEOUT_MS", 30_000, {
+      integer: true,
+      min: 1,
+    }),
+    cacheTtl: numberValue("REPORT_RENDER_CACHE_TTL", config_cache_decode_ttl(), {
+      integer: true,
+      min: 1,
+    }),
+  },
 };
+
+/** Decode cache TTL resolved lazily to avoid an initialization cycle. */
+function config_cache_decode_ttl(): number {
+  return numberValue("CACHE_DECODE_TTL", 300, { integer: true, min: 1 });
+}
 
 export function assertValidConfig(cfg: ServerConfig): void {
   if (!cfg.port || cfg.port < 1 || cfg.port > 65535) {

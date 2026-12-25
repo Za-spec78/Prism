@@ -5,10 +5,12 @@ import { healthRoutes } from "./routes/health";
 import { sessionRoutes } from "./routes/session";
 import { aiRoutes } from "./routes/ai";
 import { cacheRoutes } from "./routes/cache";
+import { reportRoutes } from "./routes/reports";
 import { openapiRoute } from "./routes/openapi";
 import { config, assertValidConfig } from "./config";
 import { SessionStore } from "./session-store";
 import { shutdownWorker } from "./workers/replay.worker";
+import { shutdownReportWorker } from "./workers/report.worker";
 import { registerErrorHandler } from "./middleware/error-handler";
 
 // Validate configuration on startup
@@ -64,14 +66,15 @@ server.addHook("onRequest", async (request) => {
 // ---------------------------------------------------------------------------
 // Global Error Handler: normalized envelope, no stack leaks in production
 // ---------------------------------------------------------------------------
-server.setErrorHandler((error, request, reply) => {
+server.setErrorHandler((error: unknown, request, reply) => {
   const isProduction = process.env.NODE_ENV === "production";
+  const err = error as Error & { statusCode?: number; validation?: unknown };
 
   // Determine status code
   const statusCode =
-    typeof (error as any).statusCode === "number"
-      ? (error as any).statusCode
-      : error.validation
+    typeof err.statusCode === "number"
+      ? err.statusCode
+      : err.validation
       ? 400
       : 500;
 
@@ -92,7 +95,7 @@ server.setErrorHandler((error, request, reply) => {
   const message =
     statusCode >= 500 && isProduction
       ? "An unexpected error occurred. Please try again later."
-      : error.message || errorLabel;
+      : err.message || errorLabel;
 
   // Log with appropriate level and request_id
   const logMeta: Record<string, unknown> = {
@@ -102,7 +105,7 @@ server.setErrorHandler((error, request, reply) => {
     url: request.url,
   };
   if (!isProduction) {
-    logMeta.stack = error.stack;
+    logMeta.stack = err.stack;
   }
 
   if (statusCode >= 500) {
@@ -158,6 +161,7 @@ server.register(replayRoutes, { prefix: "/api" });
 server.register(sessionRoutes, { prefix: "/api" });
 server.register(aiRoutes, { prefix: "/api" });
 server.register(cacheRoutes, { prefix: "/api" });
+server.register(reportRoutes, { prefix: "/api" });
 server.register(openapiRoute);
 
 // ---------------------------------------------------------------------------
@@ -190,7 +194,10 @@ async function handleGracefulShutdown(signal: string) {
     // 1. Drain and close replay worker queue
     await shutdownWorker(timeoutMs);
 
-    // 2. Stop accepting new HTTP requests and close Fastify
+    // 2. Drain and close the report rendering worker
+    await shutdownReportWorker(timeoutMs);
+
+    // 3. Stop accepting new HTTP requests and close Fastify
     await server.close();
 
     clearTimeout(forceTimer);
