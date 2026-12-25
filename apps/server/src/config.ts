@@ -11,6 +11,12 @@ type ServerConfig = {
   logLevel: string;
   /** How long (seconds) a session key survives in Redis without activity. */
   sessionTtl: number;
+  /** HMAC secret used to sign session JWTs. */
+  jwtSecret: string;
+  /** Development escape hatch that disables session JWT verification. */
+  disableSessionAuth: boolean;
+  /** Graceful shutdown deadline (ms) for draining in-flight work. */
+  gracefulShutdownTimeoutMs: number;
   ai: {
     apiKey: string;
     apiBaseUrl: string;
@@ -38,6 +44,20 @@ type ServerConfig = {
     replayLimit: number;
     defaultLimit: number;
     windowSec: number;
+  };
+  /** Replay worker tuning. */
+  replay: {
+    /** Hard timeout for a single replay run (ms). */
+    timeoutMs: number;
+  };
+  /** Soroban RPC access tuning, including circuit-breaker thresholds. */
+  rpc: {
+    /** Consecutive RPC failures before the circuit opens. */
+    breakerFailureThreshold: number;
+    /** How long the circuit stays open before half-open probing (ms). */
+    breakerResetTimeoutMs: number;
+    /** Per-call RPC timeout (ms). */
+    timeoutMs: number;
   };
 };
 
@@ -215,6 +235,19 @@ export const config: ServerConfig = {
     replayLimit: numberValue("RATE_LIMIT_REPLAY", 5, { integer: true, min: 1 }),
     defaultLimit: numberValue("RATE_LIMIT_DEFAULT", 30, { integer: true, min: 1 }),
     windowSec: numberValue("RATE_LIMIT_WINDOW_SEC", 60, { integer: true, min: 1 }),
+  },
+
+  // Soroban RPC circuit breaker
+  rpc: {
+    breakerFailureThreshold: numberValue("RPC_BREAKER_FAILURE_THRESHOLD", 5, {
+      integer: true,
+      min: 1,
+    }),
+    breakerResetTimeoutMs: numberValue("RPC_BREAKER_RESET_TIMEOUT_MS", 10_000, {
+      integer: true,
+      min: 1,
+    }),
+    timeoutMs: numberValue("RPC_TIMEOUT_MS", 10_000, { integer: true, min: 1 }),
   },
 
   // Replay worker
